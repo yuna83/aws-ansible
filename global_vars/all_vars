@@ -1,0 +1,100 @@
+# Global
+############################
+region: "ap-northeast-2"
+prefix: "team03"
+key_name: "team03-key"
+
+
+############################
+# Network
+############################
+vpc_cidr: "172.3.0.0/16" 
+onprem_cidr: "192.168.3.0/24"
+
+public_subnets:
+  - az: a
+    cidr: 172.3.0.0/24
+  - az: c
+    cidr: 172.3.1.0/24
+
+private_subnets:
+  - az: a
+    cidr: 172.3.10.0/24
+  - az: c
+    cidr: 172.3.11.0/24
+
+resource_state: present
+
+
+############################
+# 🔹 Network (ALB role에서 참조용)
+# 👉 network role에서 register 된 값 사용
+############################
+vpc_id: "{{ vpc.vpc.id }}"
+
+public_subnet_ids:
+  - "{{ public_subnet_a.subnet.id }}"
+  - "{{ public_subnet_c.subnet.id }}"
+
+
+############################
+# Jenkins EC2
+############################
+ami_id: ami-0b818a04bc9c2133c
+
+
+
+############################
+# ALB
+############################
+cert_arn: arn:aws:acm:ap-northeast-2:491085389788:certificate/fb3dde04-48a7-4445-a289-5bd3f8a65de4
+
+
+############################
+# ASG 
+############################
+my_user_data: |
+  #!/bin/bash
+  set -e
+
+  # 1. 패키지 업데이트
+  dnf update -y
+
+
+  # 2. 필수 패키지 설치
+  dnf install -y ruby wget curl docker
+
+
+  # 3. Docker 설정
+  systemctl enable docker
+  systemctl start docker
+  usermod -aG docker ec2-user
+
+
+  # 4. Docker Compose Standalone 설치
+  curl -SL https://github.com/docker/compose/releases/download/v2.28.1/docker-compose-linux-x86_64 \
+    -o /usr/local/bin/docker-compose
+
+  chmod +x /usr/local/bin/docker-compose
+
+
+  # 5. CodeDeploy Agent 설치
+  cd /home/ec2-user
+  wget https://aws-codedeploy-ap-northeast-2.s3.ap-northeast-2.amazonaws.com/latest/install
+  chmod +x ./install
+  ./install auto
+
+  systemctl enable codedeploy-agent
+  systemctl start codedeploy-agent
+
+
+  # 6. 애플리케이션 디렉토리 준비
+  mkdir -p /home/ec2-user/app
+  chown -R ec2-user:ec2-user /home/ec2-user/app
+
+
+
+############################
+# DB
+############################
+db_name: "team3-db"

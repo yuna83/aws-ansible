@@ -1,0 +1,90 @@
+---
+#######################################################################
+# 1. VPC 정보 조회
+#######################################################################
+
+- name: Debug Project Name
+  debug:
+    msg: "prefix = [{{ prefix }}]"
+
+- name: Get VPC Info
+  amazon.aws.ec2_vpc_net_info:
+    region: "{{ region }}"
+    filters:
+      "tag:Name": "{{ prefix }}-vpc"
+  register: target_vpc_info
+
+- name: Get Private Subnets
+  amazon.aws.ec2_vpc_subnet_info:
+    region: "{{ region }}"
+    filters:
+      "tag:Name": "{{ prefix }}-private-*"
+  register: private_subnets_info
+
+- name: Get DB Security Group
+  amazon.aws.ec2_security_group_info:
+    region: "{{ region }}"
+    filters:
+      "tag:Name": "{{ prefix }}-db-sg"
+  register: db_sg_info
+
+#####################
+# 1-1. 안전 장치
+#####################
+
+- name: Verify Resources Exist
+  fail:
+    msg: "VPC / Subnet / DB Security Group 을 찾을 수 없습니다. 태그를 확인하세요."
+  when:
+    - target_vpc_info.vpcs | length == 0
+    - private_subnets_info.subnets | length == 0
+    - db_sg_info.security_groups | length == 0
+
+
+
+#######################################################################
+# 2. DB Subnet Group
+#######################################################################
+
+- name: Create DB Subnet Group
+  amazon.aws.rds_subnet_group:
+    state: present
+    name: "{{ prefix }}-db-subnet-group"
+    description: "Subnet Group for {{ prefix }} RDS"
+    region: "{{ region }}"
+    subnets: "{{ private_subnets_info.subnets | map(attribute='subnet_id') | list }}"
+    tags:
+      Name: "{{ prefix }}-db-subnet-group"
+
+
+
+#######################################################################
+# 3. RDS 인스턴스 생성
+#######################################################################
+
+- name: Create RDS Instance
+  amazon.aws.rds_instance:
+    id: "{{ prefix }}-rds"
+    db_name: "team3db"
+
+    db_instance_class: "db.t3.micro"
+    engine: mysql
+    engine_version: "8.0"
+
+    username: "{{ db_user }}"
+    password: "{{ db_password }}"
+    port: 3306
+    region: "{{ region }}"
+
+    vpc_security_group_ids: "{{ db_sg_info.security_groups | map(attribute='group_id') | list }}"
+    db_subnet_group_name: "{{ prefix }}-db-subnet-group"
+
+    publicly_accessible: no
+    multi_az: no
+
+    allocated_storage: 20
+    storage_type: gp2
+
+    backup_retention_period: 1
+    skip_final_snapshot: yes
+    wait: yes

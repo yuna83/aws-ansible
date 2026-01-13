@@ -1,0 +1,15 @@
+# secrets
+secret.yml
+global_vars/secret.yml
+
+# ssh keys
+keys/
+*.pem
+*.key
+
+# ansible
+*.retry
+
+# editor
+.vscode/
+

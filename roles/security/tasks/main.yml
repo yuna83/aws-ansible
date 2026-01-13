@@ -1,0 +1,90 @@
+---
+#######################################################################
+# 1. VPC 조회
+#######################################################################
+- name: Get VPC Info
+  amazon.aws.ec2_vpc_net_info:
+    region: "{{ region }}"
+    filters:
+      "tag:Name": "{{ prefix }}-vpc"
+  register: target_vpc_info
+
+- name: Set VPC ID Variable
+  set_fact:
+    target_vpc_id: "{{ target_vpc_info.vpcs[0].vpc_id }}"
+
+
+
+#######################################################################
+# 2. ALB 보안그룹 생성
+#######################################################################
+- name: Create Security Group for ALB (Public)
+  amazon.aws.ec2_group:
+    name: "{{ prefix }}-alb-sg"
+    description: "Allow HTTP/HTTPS from everywhere"
+    vpc_id: "{{ target_vpc_id }}"
+    region: "{{ region }}"
+    rules:
+      - proto: tcp
+        from_port: 80
+        to_port: 80
+        cidr_ip: 0.0.0.0/0
+      - proto: tcp
+        from_port: 443
+        to_port: 443
+        cidr_ip: 0.0.0.0/0
+    tags:
+      Name: "{{ prefix }}-alb-sg"
+  register: alb_sg
+
+
+
+#######################################################################
+# 3. APP(APP, 젠킨스 EC2) 보안그룹 생성
+#######################################################################
+- name: Create Security Group for App Server (Private)
+  amazon.aws.ec2_group:
+    name: "{{ prefix }}-app-sg"
+    description: "Allow traffic from ALB"
+    vpc_id: "{{ target_vpc_id }}"
+    region: "{{ region }}"
+    rules:
+      - proto: tcp
+        from_port: 8080
+        to_port: 8080
+        group_id: "{{ alb_sg.group_id }}"
+    tags:
+      Name: "{{ prefix }}-app-sg"
+  register: app_sg
+
+
+
+#######################################################################
+# 3. RDS 보안그룹 생성
+#######################################################################
+- name: Create Security Group for RDS
+  amazon.aws.ec2_group:
+    name: "{{ prefix }}-db-sg"
+    description: "Allow traffic from App Server and On-premise"
+    vpc_id: "{{ target_vpc_id }}"
+    region: "{{ region }}"
+    rules:
+      - proto: tcp
+        from_port: 3306
+        to_port: 3306
+        group_id: "{{ app_sg.group_id }}"
+
+      - proto: tcp
+        from_port: 3306
+        to_port: 3306
+        cidr_ip: "{{ onprem_cidr }}"
+    tags:
+      Name: "{{ prefix }}-app-sg"
+  register: db_sg
+
+- name: Debug Security Group IDs
+  debug:
+    msg:
+      - "ALB SG: {{ alb_sg.group_id }}"
+      - "APP SG: {{ app_sg.group_id }}"
+      - "DB SG: {{ db_sg.group_id }}"

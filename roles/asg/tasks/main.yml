@@ -1,0 +1,93 @@
+---
+#######################################################################
+# 1. 프라이빗 서브넷, 보안그룹, 대상그룹 조회
+#######################################################################
+# 1-1. Private Subnets 찾기
+- name: Gather Private Subnet Facts
+  amazon.aws.ec2_vpc_subnet_info:
+    filters:
+      "tag:Name": "{{ prefix }}-private-*"
+  register: private_subnets_info
+
+# 1-2. App Security Group 찾기
+- name: Gather App Security Group Facts
+  amazon.aws.ec2_security_group_info:
+    filters:
+      "tag:Name": "{{ prefix }}-jenkins-sg"
+  register: app_sg_info
+
+# 1-3. Target Group 정보 찾기
+- name: Gather Target Group Facts
+  community.aws.elb_target_group_info:
+    region: "{{ region }}"
+    names:
+      - "{{ prefix }}-jenkins-tg"
+  register: target_group_info
+
+
+#######################################################################
+# 2. 시작 템플릿 생성 (Launch Template)
+#######################################################################
+- name: Create Launch Template
+  community.aws.ec2_launch_template:
+    name: "{{ prefix }}-launch-template"
+    image_id: "{{ ami_id }}"
+    instance_type: "t3.micro"
+    key_name: "{{ key_name }}"
+    iam_instance_profile: arn:aws:iam::491085389788:instance-profile/team03-jenkins-ssm-role
+
+    network_interfaces:
+      - device_index: 0
+        associate_public_ip_address: no
+        groups:
+          - "{{ app_sg_info.security_groups[0].group_id }}"
+
+    # [핵심] 변수 파일에 있는 값을 그대로 가져옴 (+ Base64 인코딩)
+    user_data: "{{ my_user_data | b64encode }}"
+
+    # Launch Template 태그
+    tags:
+      Name: "{{ prefix }}-app-server"
+      Environment: "Dev"
+      Project: "{{ prefix }}"
+
+  register: launch_template
+
+
+
+#######################################################################
+# 3. ASG 생성
+#######################################################################
+- name: Create Auto Scaling Group
+  amazon.aws.autoscaling_group:
+    name: "{{ prefix }}-asg"
+    launch_template:
+      launch_template_name: "{{ prefix }}-launch-template"
+      version: "$Latest"
+
+    min_size: 1
+    max_size: 2
+    desired_capacity: 2
+
+    vpc_zone_identifier: "{{ private_subnets_info.subnets | map(attribute='subnet_id') | list }}"
+
+    health_check_type: EC2
+    health_check_period: 300
+    wait_for_instances: yes
+    wait_timeout: 600
+
+    target_group_arns:
+      - "{{ target_group_info.target_groups[0].target_group_arn }}"
+
+    tags:
+      - key: Name
+        value: "{{ prefix }}-app-server"
+        propagate_at_launch: true
+      - key: Environment
+        value: "Dev"
+        propagate_at_launch: true
+      - key: Project
+        value: "{{ prefix }}"
+        propagate_at_launch: true
+
+    state: present
